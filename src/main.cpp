@@ -19,59 +19,89 @@ using namespace geode::prelude;
 struct Config {
     bool noclipP1{}, noclipP2{}, noclipTint{}, jumpHack{}, hitboxes{};
     bool noDeathFx{}, noSpawnFx{}, noShake{}, noTrail{}, noWaveTrail{}, solidWave{};
-    bool hidePlayer{}, hideAttempts{}, rainbowIcon{}, rainbowWave{};
-    bool unlockIcons{}, unlockColors{};
+    bool hidePlayer{}, hideAttempts{}, hideUI{}, rainbowIcon{}, rainbowWave{}, customColor{};
+    bool unlockIcons{}, unlockColors{}, hideButton{};
     bool hudFps{}, hudCps{}, hudPercent{}, hudAttempts{}, hudClock{}, hudHits{}, hudCheat{true};
-    float speed{1.f}, rainbowSpeed{1.f}, hudScale{0.45f}, hudOpacity{0.8f}, hudCorner{0.f}, theme{1.f};
+    bool hudAccuracy{}, hudBest{}, hudLastDeath{}, hudTime{}, hudJumps{}, hudText{};
+    float speed{1.f}, speedStep{0.1f}, autoCheckpoint{}, pauseAt{};
+    float hudScale{0.45f}, hudOpacity{0.8f}, hudCorner{0.f};
+    float rainbowSpeed{1.f}, colR{80.f}, colG{200.f}, colB{255.f};
+    float theme{1.f}, buttonScale{0.6f}, buttonOpacity{1.f};
     bool speedAudio{true};
 } cfg;
 
-enum Tab { Player, Global, Visual, Hud, Style, TabCount };
-static char const* TAB_NAMES[] = {"Player", "Global", "Visual", "HUD", "Style"};
+enum Tab { Player, Practice, Global, Visual, Hud, Colors, Style, TabCount };
+static char const* TAB_NAMES[] = {"Player", "Practice", "Global", "Visual", "HUD", "Colors", "Style"};
 
 struct Toggle { Tab tab; char const* id; char const* name; bool Config::* value; };
 static const Toggle TOGGLES[] = {
     {Player, "noclip-p1", "Noclip P1", &Config::noclipP1},
     {Player, "noclip-p2", "Noclip P2", &Config::noclipP2},
-    {Player, "noclip-tint", "Noclip Hit Tint", &Config::noclipTint},
+    {Player, "noclip-tint", "Noclip Hit Flash", &Config::noclipTint},
     {Player, "jump-hack", "Jump Hack", &Config::jumpHack},
     {Player, "no-death", "No Death Effect", &Config::noDeathFx},
     {Player, "no-spawn", "No Spawn Effect", &Config::noSpawnFx},
+    {Practice, "hitboxes", "Show Hitboxes", &Config::hitboxes},
     {Global, "speed-audio", "Speed Affects Audio", &Config::speedAudio},
     {Global, "unlock-icons", "Unlock Icons", &Config::unlockIcons},
     {Global, "unlock-colors", "Unlock Colors", &Config::unlockColors},
-    {Visual, "hitboxes", "Show Hitboxes", &Config::hitboxes},
     {Visual, "no-shake", "No Camera Shake", &Config::noShake},
     {Visual, "no-trail", "No Player Trail", &Config::noTrail},
     {Visual, "no-wave", "No Wave Trail", &Config::noWaveTrail},
     {Visual, "solid-wave", "Solid Wave Trail", &Config::solidWave},
     {Visual, "hide-player", "Hide Player", &Config::hidePlayer},
     {Visual, "hide-attempts", "Hide Attempts", &Config::hideAttempts},
+    {Visual, "hide-ui", "Hide Game UI", &Config::hideUI},
+    {Hud, "hud-cheat", "Cheat Status", &Config::hudCheat},
     {Hud, "hud-fps", "FPS", &Config::hudFps},
     {Hud, "hud-cps", "CPS", &Config::hudCps},
-    {Hud, "hud-percent", "Percentage", &Config::hudPercent},
-    {Hud, "hud-attempts", "Session Attempts", &Config::hudAttempts},
-    {Hud, "hud-clock", "Clock", &Config::hudClock},
+    {Hud, "hud-percent", "Percent", &Config::hudPercent},
+    {Hud, "hud-best", "Best %", &Config::hudBest},
+    {Hud, "hud-last-death", "Last Death", &Config::hudLastDeath},
+    {Hud, "hud-attempts", "Attempts", &Config::hudAttempts},
+    {Hud, "hud-jumps", "Jumps", &Config::hudJumps},
+    {Hud, "hud-time", "Run Time", &Config::hudTime},
     {Hud, "hud-hits", "Noclip Hits", &Config::hudHits},
-    {Hud, "hud-cheat", "Cheat Indicator", &Config::hudCheat},
-    {Style, "rainbow-icon", "Rainbow Icon", &Config::rainbowIcon},
-    {Style, "rainbow-wave", "Rainbow Wave", &Config::rainbowWave},
+    {Hud, "hud-accuracy", "Accuracy", &Config::hudAccuracy},
+    {Hud, "hud-clock", "Clock", &Config::hudClock},
+    {Hud, "hud-text", "Custom Text", &Config::hudText},
+    {Colors, "rainbow-icon", "Rainbow Icon", &Config::rainbowIcon},
+    {Colors, "rainbow-wave", "Rainbow Wave", &Config::rainbowWave},
+    {Colors, "custom-color", "Custom Icon Color", &Config::customColor},
+    {Style, "hide-button", "Hide Nova Button", &Config::hideButton},
 };
 
 struct Number { Tab tab; char const* id; char const* name; float Config::* value; float min, max, step; };
 static const Number NUMBERS[] = {
+    {Practice, "auto-checkpoint", "Auto Checkpoint (sec)", &Config::autoCheckpoint, 0.f, 60.f, 1.f},
+    {Practice, "pause-at", "Pause at % (0 = off)", &Config::pauseAt, 0.f, 100.f, 5.f},
     {Global, "speed", "Speedhack", &Config::speed, 0.1f, 3.f, 0.1f},
-    {Hud, "hud-scale", "HUD Size", &Config::hudScale, 0.2f, 1.f, 0.05f},
-    {Hud, "hud-opacity", "HUD Opacity", &Config::hudOpacity, 0.1f, 1.f, 0.1f},
-    {Hud, "hud-corner", "HUD Corner (0-3)", &Config::hudCorner, 0.f, 3.f, 1.f},
-    {Style, "rainbow-speed", "Rainbow Speed", &Config::rainbowSpeed, 0.2f, 5.f, 0.2f},
+    {Global, "speed-step", "Speed Hotkey Step", &Config::speedStep, 0.05f, 0.5f, 0.05f},
+    {Colors, "rainbow-speed", "Rainbow Speed", &Config::rainbowSpeed, 0.2f, 5.f, 0.2f},
+    {Colors, "col-r", "Color Red", &Config::colR, 0.f, 255.f, 15.f},
+    {Colors, "col-g", "Color Green", &Config::colG, 0.f, 255.f, 15.f},
+    {Colors, "col-b", "Color Blue", &Config::colB, 0.f, 255.f, 15.f},
     {Style, "theme", "Menu Theme (1-5)", &Config::theme, 1.f, 5.f, 1.f},
+    {Style, "button-scale", "Nova Button Size", &Config::buttonScale, 0.3f, 1.f, 0.1f},
+    {Style, "button-opacity", "Nova Button Opacity", &Config::buttonOpacity, 0.1f, 1.f, 0.1f},
+    {Style, "hud-scale", "HUD Size", &Config::hudScale, 0.2f, 1.f, 0.05f},
+    {Style, "hud-opacity", "HUD Opacity", &Config::hudOpacity, 0.1f, 1.f, 0.1f},
+    {Style, "hud-corner", "HUD Corner (0-3)", &Config::hudCorner, 0.f, 3.f, 1.f},
 };
+
+static std::string fmtNum(Number const& n, float v) {
+    return n.step >= 1.f ? fmt::format("{:.0f}", v) : fmt::format("{:.2f}", v);
+}
 
 $on_mod(Loaded) {
     for (auto& t : TOGGLES) cfg.*t.value = Mod::get()->getSavedValue<bool>(t.id, cfg.*t.value);
     for (auto& n : NUMBERS)
         cfg.*n.value = static_cast<float>(Mod::get()->getSavedValue<double>(n.id, cfg.*n.value));
+}
+
+static void saveAll() {
+    for (auto& t : TOGGLES) Mod::get()->setSavedValue<bool>(t.id, cfg.*t.value);
+    for (auto& n : NUMBERS) Mod::get()->setSavedValue<double>(n.id, cfg.*n.value);
 }
 
 static bool cheating() {
@@ -81,19 +111,29 @@ static bool cheating() {
 // ---------------- menu ----------------
 class NovaMenu : public geode::Popup {
     CCNode* m_page = nullptr;
+    Tab m_tab = Player;
     static inline NovaMenu* s_open = nullptr;
 
     bool init() {
         auto bg = fmt::format("GJ_square0{}.png", static_cast<int>(cfg.theme));
-        if (!Popup::init(440.f, 285.f, bg.c_str())) return false;
+        if (!Popup::init(440.f, 300.f, bg.c_str())) return false;
         this->setTitle("Nova Menu");
         for (int i = 0; i < TabCount; ++i) {
             auto spr = ButtonSprite::create(TAB_NAMES[i]);
-            spr->setScale(0.6f);
+            spr->setScale(0.48f);
             auto btn = CCMenuItemExt::createSpriteExtra(spr, [this, i](auto) { this->show(static_cast<Tab>(i)); });
-            btn->setPosition({60.f + i * 80.f, 235.f});
+            btn->setPosition({48.f + i * 57.f, 252.f});
             m_buttonMenu->addChild(btn);
         }
+        auto reset = ButtonSprite::create("Reset All");
+        reset->setScale(0.45f);
+        auto resetBtn = CCMenuItemExt::createSpriteExtra(reset, [this](auto) {
+            cfg = Config{};
+            saveAll();
+            this->show(m_tab);
+        });
+        resetBtn->setPosition({385.f, 18.f});
+        m_buttonMenu->addChild(resetBtn);
         m_page = CCNode::create();
         m_mainLayer->addChild(m_page);
         this->show(Player);
@@ -110,45 +150,51 @@ class NovaMenu : public geode::Popup {
     }
 
     void show(Tab tab) {
+        m_tab = tab;
         m_page->removeAllChildren();
         auto menu = CCMenu::create();
         menu->setPosition({0.f, 0.f});
         m_page->addChild(menu);
 
+        int cols = tab == Hud ? 3 : 2;
+        float colW = tab == Hud ? 135.f : 200.f;
+        float labelW = tab == Hud ? 85.f : 150.f;
+        float top = 212.f, rowH = 28.f;
+
         int i = 0;
         for (auto& t : TOGGLES) {
             if (t.tab != tab) continue;
-            float x = 40.f + (i % 2) * 200.f;
-            float y = 200.f - (i / 2) * 30.f;
-            auto box = CCMenuItemExt::createTogglerWithStandardSprites(0.65f, [&t](CCMenuItemToggler* self) {
+            float x = 35.f + (i % cols) * colW;
+            float y = top - (i / cols) * rowH;
+            auto box = CCMenuItemExt::createTogglerWithStandardSprites(0.6f, [&t](CCMenuItemToggler* self) {
                 cfg.*t.value = !self->isToggled(); // state flips after the callback
                 Mod::get()->setSavedValue<bool>(t.id, cfg.*t.value);
             });
             box->toggle(cfg.*t.value);
             box->setPosition({x, y});
             menu->addChild(box);
-            label(menu, t.name, {x + 18.f, y}, 150.f);
+            label(menu, t.name, {x + 16.f, y}, labelW);
             ++i;
         }
 
-        float y = 200.f - ((i + 1) / 2) * 30.f;
+        float y = top - ((i + cols - 1) / cols) * rowH;
         for (auto& n : NUMBERS) {
             if (n.tab != tab) continue;
-            label(menu, n.name, {35.f, y}, 160.f);
-            auto value = label(menu, fmt::format("{:.2f}", cfg.*n.value), {270.f, y}, 60.f);
+            label(menu, n.name, {30.f, y}, 175.f);
+            auto value = label(menu, fmtNum(n, cfg.*n.value), {300.f, y}, 50.f);
             for (int dir : {-1, 1}) {
                 auto spr = ButtonSprite::create(dir < 0 ? "-" : "+");
-                spr->setScale(0.6f);
+                spr->setScale(0.5f);
                 auto btn = CCMenuItemExt::createSpriteExtra(spr, [&n, value, dir](auto) {
                     float v = std::round((cfg.*n.value + dir * n.step) * 100.f) / 100.f;
                     cfg.*n.value = std::clamp(v, n.min, n.max);
                     Mod::get()->setSavedValue<double>(n.id, cfg.*n.value);
-                    value->setString(fmt::format("{:.2f}", cfg.*n.value).c_str());
+                    value->setString(fmtNum(n, cfg.*n.value).c_str());
                 });
-                btn->setPosition({dir < 0 ? 245.f : 345.f, y});
+                btn->setPosition({dir < 0 ? 262.f : 375.f, y});
                 menu->addChild(btn);
             }
-            y -= 28.f;
+            y -= rowH;
         }
     }
 
@@ -162,25 +208,46 @@ public:
         if (ret->init()) {
             ret->autorelease();
             s_open = ret;
-            ret->show();
+            ret->Popup::show();
             PlatformToolbox::showCursor();
         } else delete ret;
     }
-    using Popup::show;
 };
 
 static void addOpenButton(CCNode* parent) {
+    if (cfg.hideButton) return;
     auto spr = ButtonSprite::create("Nova");
-    spr->setScale(0.6f);
+    spr->setScale(cfg.buttonScale);
+    spr->setOpacity(static_cast<GLubyte>(cfg.buttonOpacity * 255));
     auto btn = CCMenuItemExt::createSpriteExtra(spr, [](auto) { NovaMenu::open(); });
     auto menu = CCMenu::createWithItem(btn);
     menu->setPosition({35.f, CCDirector::get()->getWinSize().height - 20.f});
     parent->addChild(menu, 100);
 }
 
+static void changeSpeed(float delta) {
+    cfg.speed = std::clamp(std::round((cfg.speed + delta) * 100.f) / 100.f, 0.1f, 3.f);
+    Mod::get()->setSavedValue<double>("speed", cfg.speed);
+    Notification::create(fmt::format("Speed: {:.2f}x", cfg.speed), NotificationIcon::None, 0.8f)->show();
+}
+
 $on_game(Loaded) {
     listenForKeybindSettingPresses("open-menu", [](Keybind const&, bool down, bool repeat, double) {
         if (down && !repeat) NovaMenu::open();
+    });
+    listenForKeybindSettingPresses("toggle-noclip", [](Keybind const&, bool down, bool repeat, double) {
+        if (!down || repeat) return;
+        bool on = !(cfg.noclipP1 && cfg.noclipP2);
+        cfg.noclipP1 = cfg.noclipP2 = on;
+        Mod::get()->setSavedValue<bool>("noclip-p1", on);
+        Mod::get()->setSavedValue<bool>("noclip-p2", on);
+        Notification::create(on ? "Noclip ON" : "Noclip OFF", NotificationIcon::None, 0.8f)->show();
+    });
+    listenForKeybindSettingPresses("speed-down", [](Keybind const&, bool down, bool repeat, double) {
+        if (down && !repeat) changeSpeed(-cfg.speedStep);
+    });
+    listenForKeybindSettingPresses("speed-up", [](Keybind const&, bool down, bool repeat, double) {
+        if (down && !repeat) changeSpeed(cfg.speedStep);
     });
 }
 
@@ -203,33 +270,36 @@ class $modify(PauseLayer) {
 class $modify(NovaPlayLayer, PlayLayer) {
     struct Fields {
         CCLabelBMFont* hud = nullptr;
-        std::deque<std::chrono::steady_clock::time_point> clicks;
-        bool tainted = false, colored = false, hidden = false;
-        int hits = 0, attempts = 1;
-        float hue = 0.f, fps = 60.f, tint = 0.f;
         CCLayerColor* flash = nullptr;
+        std::deque<std::chrono::steady_clock::time_point> clicks;
+        bool tainted = false, colored = false, hidden = false, hitFrame = false, pausedOnce = false;
+        int hits = 0, attempts = 1, jumps = 0, frames = 0, hitFrames = 0;
+        float hue = 0.f, fps = 60.f, tint = 0.f, runTime = 0.f, cpTimer = 0.f, lastDeath = 0.f;
     };
 
     bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
         if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
         auto f = m_fields.self();
         f->hud = CCLabelBMFont::create("", "bigFont.fnt");
-        m_uiLayer->addChild(f->hud, 100);
+        this->addChild(f->hud, 1000);
         f->flash = CCLayerColor::create({255, 0, 0, 0});
-        m_uiLayer->addChild(f->flash, 99);
+        this->addChild(f->flash, 998);
         return true;
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
+        auto f = m_fields.self();
         bool skip = player == m_player2 ? cfg.noclipP2 : cfg.noclipP1;
         if (skip && object != m_anticheatSpike) {
-            m_fields->tainted = true;
-            m_fields->hits++;
-            if (cfg.noclipTint) m_fields->tint = 80.f;
+            f->tainted = true;
+            f->hitFrame = true;
+            f->hits++;
+            if (cfg.noclipTint) f->tint = 80.f;
             return;
         }
+        f->lastDeath = this->getCurrentPercent();
         bool test = m_isTestMode;
-        if (m_fields->tainted) m_isTestMode = true;
+        if (f->tainted) m_isTestMode = true;
         PlayLayer::destroyPlayer(player, object);
         m_isTestMode = test;
     }
@@ -245,8 +315,10 @@ class $modify(NovaPlayLayer, PlayLayer) {
         PlayLayer::resetLevel();
         auto f = m_fields.self();
         f->tainted = cheating();
-        f->hits = 0;
         f->attempts++;
+        f->hits = f->jumps = f->frames = f->hitFrames = 0;
+        f->runTime = f->cpTimer = 0.f;
+        f->pausedOnce = false;
         f->clicks.clear();
     }
 
@@ -255,6 +327,11 @@ class $modify(NovaPlayLayer, PlayLayer) {
         auto f = m_fields.self();
         if (cheating()) f->tainted = true;
 
+        f->frames++;
+        if (f->hitFrame) { f->hitFrames++; f->hitFrame = false; }
+        f->runTime += dt;
+
+        // colors
         f->hue = std::fmod(f->hue + dt * cfg.rainbowSpeed * 0.2f, 1.f);
         auto rgb = [&](float offset) {
             auto wave = [&](float o) {
@@ -262,40 +339,62 @@ class $modify(NovaPlayLayer, PlayLayer) {
             };
             return ccColor3B{wave(0.f), wave(0.333f), wave(0.666f)};
         };
+        ccColor3B custom{static_cast<GLubyte>(cfg.colR), static_cast<GLubyte>(cfg.colG), static_cast<GLubyte>(cfg.colB)};
+        ccColor3B customAlt{static_cast<GLubyte>(cfg.colR / 2), static_cast<GLubyte>(cfg.colG / 2), static_cast<GLubyte>(cfg.colB / 2)};
+        bool recolor = cfg.rainbowIcon || cfg.customColor;
 
         for (auto p : {m_player1, m_player2}) {
             if (!p) continue;
             if (cfg.rainbowIcon) {
                 p->setColor(rgb(0.f));
                 p->setSecondColor(rgb(0.5f));
+            } else if (cfg.customColor) {
+                p->setColor(custom);
+                p->setSecondColor(customAlt);
             }
             if (p->m_waveTrail) {
                 if (cfg.noWaveTrail) p->m_waveTrail->setVisible(false);
                 if (cfg.solidWave) p->m_waveTrail->m_isSolid = true;
                 if (cfg.rainbowWave) p->m_waveTrail->setColor(rgb(0.25f));
+                else if (cfg.customColor) p->m_waveTrail->setColor(custom);
             }
         }
-        if (f->colored && !cfg.rainbowIcon) {
+        if (f->colored && !recolor) {
             auto gm = GameManager::get();
             auto a = gm->colorForIdx(gm->getPlayerColor());
             auto b = gm->colorForIdx(gm->getPlayerColor2());
             m_player1->setColor(a); m_player1->setSecondColor(b);
             m_player2->setColor(b); m_player2->setSecondColor(a);
         }
-        f->colored = cfg.rainbowIcon;
+        f->colored = recolor;
 
+        // visibility
         if (cfg.hidePlayer || f->hidden) {
             m_player1->setVisible(!cfg.hidePlayer);
             if (cfg.hidePlayer) m_player2->setVisible(false);
             f->hidden = cfg.hidePlayer;
         }
         if (m_attemptLabel) m_attemptLabel->setVisible(!cfg.hideAttempts);
+        m_uiLayer->setVisible(!cfg.hideUI);
 
         if (cfg.hitboxes) {
             m_debugDrawNode->setVisible(true);
             updateDebugDraw();
         } else if (!m_isPracticeMode) {
             m_debugDrawNode->setVisible(false);
+        }
+
+        // practice tools
+        if (m_isPracticeMode && cfg.autoCheckpoint > 0.f && !m_player1->m_isDead) {
+            f->cpTimer += dt;
+            if (f->cpTimer >= cfg.autoCheckpoint) {
+                f->cpTimer = 0.f;
+                this->createCheckpoint();
+            }
+        }
+        if (cfg.pauseAt > 0.f && !f->pausedOnce && !m_isPaused && this->getCurrentPercent() >= cfg.pauseAt) {
+            f->pausedOnce = true;
+            this->pauseGame(true);
         }
 
         f->tint = std::max(0.f, f->tint - dt * 300.f);
@@ -316,14 +415,21 @@ class $modify(NovaPlayLayer, PlayLayer) {
         if (cfg.hudFps) text += fmt::format("FPS {:.0f}\n", f->fps);
         if (cfg.hudCps) text += fmt::format("CPS {}\n", f->clicks.size());
         if (cfg.hudPercent) text += fmt::format("{:.2f}%\n", this->getCurrentPercent());
+        if (cfg.hudBest) text += fmt::format("Best {}%\n", m_level->m_normalPercent.value());
+        if (cfg.hudLastDeath) text += fmt::format("Last death {:.0f}%\n", f->lastDeath);
         if (cfg.hudAttempts) text += fmt::format("Attempt {}\n", f->attempts);
+        if (cfg.hudJumps) text += fmt::format("Jumps {}\n", f->jumps);
+        if (cfg.hudTime) text += fmt::format("Time {:.1f}s\n", f->runTime);
         if (cfg.hudHits) text += fmt::format("Hits {}\n", f->hits);
+        if (cfg.hudAccuracy && f->frames > 0)
+            text += fmt::format("Accuracy {:.1f}%\n", 100.f * (1.f - static_cast<float>(f->hitFrames) / f->frames));
         if (cfg.hudClock) {
             std::time_t t = std::time(nullptr);
             char buf[16];
             std::strftime(buf, sizeof(buf), "%H:%M:%S\n", std::localtime(&t));
             text += buf;
         }
+        if (cfg.hudText) text += Mod::get()->getSettingValue<std::string>("hud-text") + "\n";
 
         int corner = static_cast<int>(cfg.hudCorner); // 0 TL, 1 TR, 2 BL, 3 BR
         bool right = corner % 2, bottom = corner >= 2;
@@ -340,8 +446,11 @@ class $modify(GJBaseGameLayer) {
     void handleButton(bool down, int button, bool isPlayer1) {
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
         if (down)
-            if (auto pl = PlayLayer::get(); pl && static_cast<GJBaseGameLayer*>(pl) == this)
-                static_cast<NovaPlayLayer*>(pl)->m_fields->clicks.push_back(std::chrono::steady_clock::now());
+            if (auto pl = PlayLayer::get(); pl && static_cast<GJBaseGameLayer*>(pl) == this) {
+                auto f = static_cast<NovaPlayLayer*>(pl)->m_fields.self();
+                f->clicks.push_back(std::chrono::steady_clock::now());
+                f->jumps++;
+            }
     }
     void shakeCamera(float duration, float strength, float interval) {
         if (!cfg.noShake) GJBaseGameLayer::shakeCamera(duration, strength, interval);
