@@ -12,6 +12,9 @@
 #include <cmath>
 #include <ctime>
 #include <deque>
+#include <sstream>
+#include <algorithm>
+#include <functional>
 
 using namespace geode::prelude;
 
@@ -26,12 +29,13 @@ struct Config {
     float speed{1.f}, speedStep{0.1f}, autoCheckpoint{}, pauseAt{};
     float hudScale{0.45f}, hudOpacity{0.8f}, hudCorner{0.f};
     float rainbowSpeed{1.f}, colR{80.f}, colG{200.f}, colB{255.f};
+    float slot{1.f};
     float theme{1.f}, buttonScale{0.6f}, buttonOpacity{1.f};
     bool speedAudio{true};
 } cfg;
 
-enum Tab { Player, Practice, Global, Visual, Hud, Colors, Style, TabCount };
-static char const* TAB_NAMES[] = {"Player", "Practice", "Global", "Visual", "HUD", "Colors", "Style"};
+enum Tab { Player, Practice, Bot, Global, Visual, Hud, Colors, Style, TabCount };
+static char const* TAB_NAMES[] = {"Player", "Practice", "Bot", "Global", "Visual", "HUD", "Colors", "Style"};
 
 struct Toggle { Tab tab; char const* id; char const* name; bool Config::* value; };
 static const Toggle TOGGLES[] = {
@@ -75,6 +79,7 @@ struct Number { Tab tab; char const* id; char const* name; float Config::* value
 static const Number NUMBERS[] = {
     {Practice, "auto-checkpoint", "Auto Checkpoint (sec)", &Config::autoCheckpoint, 0.f, 60.f, 1.f},
     {Practice, "pause-at", "Pause at % (0 = off)", &Config::pauseAt, 0.f, 100.f, 5.f},
+    {Bot, "slot", "Macro Slot (1-9)", &Config::slot, 1.f, 9.f, 1.f},
     {Global, "speed", "Speedhack", &Config::speed, 0.1f, 3.f, 0.1f},
     {Global, "speed-step", "Speed Hotkey Step", &Config::speedStep, 0.05f, 0.5f, 0.05f},
     {Colors, "rainbow-speed", "Rainbow Speed", &Config::rainbowSpeed, 0.2f, 5.f, 0.2f},
@@ -104,8 +109,108 @@ static void saveAll() {
     for (auto& n : NUMBERS) Mod::get()->setSavedValue<double>(n.id, cfg.*n.value);
 }
 
+// ---------------- macro bot ----------------
+enum class BotMode { Off, Record, Play };
+struct MacroEvent { int frame; int button; bool down; bool p1; };
+struct MacroState {
+    BotMode mode = BotMode::Off;
+    std::vector<MacroEvent> events;
+    size_t idx = 0;
+    int step = 0;
+} macro;
+
+static std::filesystem::path macroDir() {
+    auto dir = Mod::get()->getSaveDir() / "macros";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+}
+
+static int currentLevelId() {
+    auto pl = PlayLayer::get();
+    return pl && pl->m_level ? pl->m_level->m_levelID.value() : 0;
+}
+
+static std::filesystem::path macroPath(bool json) {
+    return macroDir() / fmt::format("{}_{}.{}", currentLevelId(), static_cast<int>(cfg.slot), json ? "json" : "nova");
+}
+
+static std::string saveMacro(bool json) {
+    if (macro.events.empty()) return "Nothing to save: record a macro first";
+    std::string out;
+    if (json) {
+        out = fmt::format("{{\n  \"format\": \"nova\",\n  \"version\": 1,\n  \"level\": {},\n  \"events\": [\n", currentLevelId());
+        for (size_t i = 0; i < macro.events.size(); ++i) {
+            auto& e = macro.events[i];
+            out += fmt::format("    {{\"frame\": {}, \"button\": {}, \"down\": {}, \"player1\": {}}}{}\n",
+                e.frame, e.button, e.down ? "true" : "false", e.p1 ? "true" : "false",
+                i + 1 < macro.events.size() ? "," : "");
+        }
+        out += "  ]\n}\n";
+    } else {
+        out = fmt::format("NOVA 1\n# frame button down player1\nlevel {}\n", currentLevelId());
+        for (auto& e : macro.events) out += fmt::format("{} {} {} {}\n", e.frame, e.button, e.down ? 1 : 0, e.p1 ? 1 : 0);
+    }
+    auto path = macroPath(json);
+    auto res = utils::file::writeString(path, out);
+    if (res.isErr()) return "Save failed: " + res.unwrapErr();
+    return fmt::format("Saved {} events to {}", macro.events.size(), path.filename().string());
+}
+
+static std::string loadMacro(bool json) {
+    auto path = macroPath(json);
+    std::vector<MacroEvent> loaded;
+    if (json) {
+        auto res = utils::file::readJson(path);
+        if (res.isErr()) return "Load failed: " + res.unwrapErr();
+        auto value = res.unwrap();
+        auto arr = value["events"].asArray();
+        if (arr.isErr()) return "Invalid macro: no events array";
+        for (auto& ev : arr.unwrap()) {
+            loaded.push_back({
+                static_cast<int>(ev["frame"].asInt().unwrapOr(0)),
+                static_cast<int>(ev["button"].asInt().unwrapOr(1)),
+                ev["down"].asBool().unwrapOr(false),
+                ev["player1"].asBool().unwrapOr(true)
+            });
+        }
+    } else {
+        auto res = utils::file::readString(path);
+        if (res.isErr()) return "Load failed: " + res.unwrapErr();
+        std::istringstream in(res.unwrap());
+        std::string line;
+        if (!std::getline(in, line) || line.rfind("NOVA", 0) != 0) return "Not a .nova file";
+        while (std::getline(in, line)) {
+            if (line.empty() || line[0] == '#' || line.rfind("level", 0) == 0) continue;
+            std::istringstream ls(line);
+            int frame, button, down, p1;
+            if (ls >> frame >> button >> down >> p1) loaded.push_back({frame, button, down != 0, p1 != 0});
+        }
+    }
+    std::stable_sort(loaded.begin(), loaded.end(), [](auto& a, auto& b) { return a.frame < b.frame; });
+    macro.events = std::move(loaded);
+    macro.idx = 0;
+    return fmt::format("Loaded {} events from {}", macro.events.size(), path.filename().string());
+}
+
+static void setBotMode(BotMode mode) {
+    macro.mode = mode;
+    macro.idx = 0;
+    if (mode == BotMode::Record) macro.events.clear();
+    char const* msg = mode == BotMode::Record ? "Recording: restart the level to begin"
+                    : mode == BotMode::Play   ? "Playback: restart the level to begin"
+                                              : "Bot off";
+    Notification::create(msg, NotificationIcon::None, 1.f)->show();
+}
+
+static std::string botStatus() {
+    char const* m = macro.mode == BotMode::Record ? "RECORDING" : macro.mode == BotMode::Play ? "PLAYING" : "idle";
+    return fmt::format("Bot: {} | {} events | slot files go in the macros folder", m, macro.events.size());
+}
+
 static bool cheating() {
-    return cfg.noclipP1 || cfg.noclipP2 || cfg.jumpHack || cfg.hitboxes || std::abs(cfg.speed - 1.f) > 0.001f;
+    return cfg.noclipP1 || cfg.noclipP2 || cfg.jumpHack || cfg.hitboxes || macro.mode == BotMode::Play ||
+           std::abs(cfg.speed - 1.f) > 0.001f;
 }
 
 // ---------------- menu ----------------
@@ -120,9 +225,9 @@ class NovaMenu : public geode::Popup {
         this->setTitle("Nova Menu");
         for (int i = 0; i < TabCount; ++i) {
             auto spr = ButtonSprite::create(TAB_NAMES[i]);
-            spr->setScale(0.48f);
+            spr->setScale(0.42f);
             auto btn = CCMenuItemExt::createSpriteExtra(spr, [this, i](auto) { this->show(static_cast<Tab>(i)); });
-            btn->setPosition({48.f + i * 57.f, 252.f});
+            btn->setPosition({42.f + i * 51.f, 252.f});
             m_buttonMenu->addChild(btn);
         }
         auto reset = ButtonSprite::create("Reset All");
@@ -196,6 +301,47 @@ class NovaMenu : public geode::Popup {
             }
             y -= rowH;
         }
+        if (tab == Bot) buildBot(menu);
+    }
+
+    void buildBot(CCMenu* menu) {
+        auto status = label(menu, botStatus(), {30.f, 48.f}, 380.f);
+        auto setStatus = [status](std::string text) {
+            status->setString(text.c_str());
+            status->limitLabelWidth(380.f, 0.45f, 0.1f);
+        };
+
+        struct Row { char const* name; BotMode mode; float x; };
+        for (auto row : {Row{"Record", BotMode::Record, 35.f}, Row{"Play", BotMode::Play, 235.f}}) {
+            auto box = CCMenuItemExt::createTogglerWithStandardSprites(0.6f, [this, row](CCMenuItemToggler* self) {
+                bool on = !self->isToggled();
+                setBotMode(on ? row.mode : BotMode::Off);
+                Ref<NovaMenu> keep = this;
+                queueInMainThread([keep] { keep->show(Bot); });
+            });
+            box->toggle(macro.mode == row.mode);
+            box->setPosition({row.x, 184.f});
+            menu->addChild(box);
+            label(menu, row.name, {row.x + 16.f, 184.f}, 120.f);
+        }
+
+        auto button = [&](char const* text, CCPoint pos, std::function<void()> fn) {
+            auto spr = ButtonSprite::create(text);
+            spr->setScale(0.5f);
+            auto btn = CCMenuItemExt::createSpriteExtra(spr, [fn](auto) { fn(); });
+            btn->setPosition(pos);
+            menu->addChild(btn);
+        };
+        button("Save .nova", {110.f, 148.f}, [setStatus] { setStatus(saveMacro(false)); });
+        button("Save .json", {270.f, 148.f}, [setStatus] { setStatus(saveMacro(true)); });
+        button("Load .nova", {110.f, 112.f}, [setStatus] { setStatus(loadMacro(false)); });
+        button("Load .json", {270.f, 112.f}, [setStatus] { setStatus(loadMacro(true)); });
+        button("Open Folder", {110.f, 76.f}, [] { utils::file::openFolder(macroDir()); });
+        button("Clear Macro", {270.f, 76.f}, [setStatus] {
+            macro.events.clear();
+            macro.idx = 0;
+            setStatus("Macro cleared");
+        });
     }
 
 public:
@@ -242,6 +388,12 @@ $on_game(Loaded) {
         Mod::get()->setSavedValue<bool>("noclip-p1", on);
         Mod::get()->setSavedValue<bool>("noclip-p2", on);
         Notification::create(on ? "Noclip ON" : "Noclip OFF", NotificationIcon::None, 0.8f)->show();
+    });
+    listenForKeybindSettingPresses("bot-record", [](Keybind const&, bool down, bool repeat, double) {
+        if (down && !repeat) setBotMode(macro.mode == BotMode::Record ? BotMode::Off : BotMode::Record);
+    });
+    listenForKeybindSettingPresses("bot-play", [](Keybind const&, bool down, bool repeat, double) {
+        if (down && !repeat) setBotMode(macro.mode == BotMode::Play ? BotMode::Off : BotMode::Play);
     });
     listenForKeybindSettingPresses("speed-down", [](Keybind const&, bool down, bool repeat, double) {
         if (down && !repeat) changeSpeed(-cfg.speedStep);
@@ -320,6 +472,15 @@ class $modify(NovaPlayLayer, PlayLayer) {
         f->runTime = f->cpTimer = 0.f;
         f->pausedOnce = false;
         f->clicks.clear();
+
+        int step = m_gameState.m_currentProgress;
+        if (macro.mode == BotMode::Record) {
+            if (step <= 0) macro.events.clear();
+            else std::erase_if(macro.events, [step](MacroEvent const& e) { return e.frame >= step; });
+        } else if (macro.mode == BotMode::Play) {
+            macro.idx = std::lower_bound(macro.events.begin(), macro.events.end(), step,
+                [](MacroEvent const& e, int s) { return e.frame < s; }) - macro.events.begin();
+        }
     }
 
     void postUpdate(float dt) {
@@ -411,6 +572,8 @@ class $modify(NovaPlayLayer, PlayLayer) {
         if (real > 0.f) f->fps += (1.f / real - f->fps) * 0.05f;
 
         std::string text;
+        if (macro.mode == BotMode::Record) text += fmt::format("REC {} events\n", macro.events.size());
+        if (macro.mode == BotMode::Play) text += fmt::format("PLAY {}/{}\n", macro.idx, macro.events.size());
         if (cfg.hudCheat) text += f->tainted ? "[CHEATING]\n" : "[CLEAN]\n";
         if (cfg.hudFps) text += fmt::format("FPS {:.0f}\n", f->fps);
         if (cfg.hudCps) text += fmt::format("CPS {}\n", f->clicks.size());
@@ -443,8 +606,24 @@ class $modify(NovaPlayLayer, PlayLayer) {
 };
 
 class $modify(GJBaseGameLayer) {
+    void processCommands(float dt) {
+        auto pl = PlayLayer::get();
+        if (pl && static_cast<GJBaseGameLayer*>(pl) == this && macro.mode != BotMode::Off) {
+            macro.step = m_gameState.m_currentProgress;
+            if (macro.mode == BotMode::Play) {
+                while (macro.idx < macro.events.size() && macro.events[macro.idx].frame <= macro.step) {
+                    auto& e = macro.events[macro.idx++];
+                    GJBaseGameLayer::handleButton(e.down, e.button, e.p1);
+                }
+            }
+        }
+        GJBaseGameLayer::processCommands(dt);
+    }
     void handleButton(bool down, int button, bool isPlayer1) {
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
+        if (macro.mode == BotMode::Record)
+            if (auto pl = PlayLayer::get(); pl && static_cast<GJBaseGameLayer*>(pl) == this && !pl->m_player1->m_isDead)
+                macro.events.push_back({macro.step, button, down, isPlayer1});
         if (down)
             if (auto pl = PlayLayer::get(); pl && static_cast<GJBaseGameLayer*>(pl) == this) {
                 auto f = static_cast<NovaPlayLayer*>(pl)->m_fields.self();
