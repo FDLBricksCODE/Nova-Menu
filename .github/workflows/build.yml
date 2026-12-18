@@ -1,31 +1,23 @@
-name: Build mod
+
+name: Build Geode Mod
 
 on: [push, workflow_dispatch]
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: Win64
-            os: windows-latest
-          - target: Android64
-            os: ubuntu-latest
-
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Geode mod
+      - name: Build mod
         id: build
         uses: geode-sdk/build-geode-mod@main
         with:
-          sdk: v5.11.2
-          target: ${{ matrix.target }}
+          target: Win64
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload mod
+        uses: actions/upload-artifact@v4
         with:
-          name: nova-menu-${{ matrix.target }}
+          name: MyFirstMod
           path: ${{ steps.build.outputs.build-output }}
